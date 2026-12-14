@@ -68,6 +68,9 @@ export class GatewayClient {
   private resolveConnect?: (value: Record<string, unknown>) => void;
   private rejectConnect?: (error: ClientError) => void;
   private readyPayload: Record<string, unknown> = {};
+  get sessionAuthority(): boolean {
+    return this.state.phase === 'ready' && this.readyPayload.session_authority === true;
+  }
   private pending = new Map<string | number, Pending>();
   private events = new Set<(event: GatewayEvent) => void>();
   /** Delivers each (session, seq) once and orders replayed-after-reconnect events (event-replay.ts). */

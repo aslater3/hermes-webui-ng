@@ -5,7 +5,23 @@ import { HISTORY_LIMIT } from '../../src/hermes/session-rest.js';
 import type { ConnectionState } from '../../src/hermes/gateway-client.js';
 import type { GatewayEvent } from '../../src/hermes/protocol.js';
 
+test('attach switches wire format with the current session authority', async t => {
+  const rpc = new Rpc(); rpc.sessionAuthority = true;
+  const session = new NativeSession(rpc);
+  t.after(() => session.dispose());
+  await session.create('work');
+  assert.deepEqual(rpc.calls.find(c => c.method === 'session.create')?.params, { profile: 'work', source: 'gui' });
+  await session.resume('durable', 'work');
+  assert.deepEqual(rpc.calls.find(c => c.method === 'session.resume')?.params,
+    { session_id: 'durable', profile: 'work', omit_messages: true });
+  rpc.sessionAuthority = false;
+  await session.resume('other', 'work');
+  assert.deepEqual(rpc.calls.filter(c => c.method === 'session.resume').at(-1)?.params,
+    { session_id: 'other', profile: 'work', source: 'webui-ng', close_on_disconnect: false, omit_messages: true });
+});
+
 class Rpc {
+  sessionAuthority = false;
   state: ConnectionState = { phase: 'ready', generation: 1, attempt: 0 };
   events = new Set<(event: GatewayEvent) => void>();
   states = new Set<(state: ConnectionState) => void>();

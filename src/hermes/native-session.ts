@@ -9,7 +9,7 @@ import type { ConnectionState, GatewayClient } from './gateway-client.js';
 import { ClientError, record, textField, type GatewayEvent } from './protocol.js';
 import { automationNoticeText, goalSummary, NOTICE_LIMIT, type AutomationNotice, type GoalSummary } from './session-automation.js';
 
-type Transport = Pick<GatewayClient, 'call' | 'onEvent' | 'onState' | 'state'> & Partial<Pick<GatewayClient, 'requests' | 'holdForReplay' | 'releaseReplay' | 'replay'>>;
+type Transport = Pick<GatewayClient, 'call' | 'onEvent' | 'onState' | 'state'> & Partial<Pick<GatewayClient, 'requests' | 'holdForReplay' | 'releaseReplay' | 'replay' | 'sessionAuthority'>>;
 export type Message = DisplayMessage;
 export interface SessionState {
   phase: 'empty' | 'attaching' | 'idle' | 'running' | 'waiting' | 'unknown' | 'error';
@@ -182,8 +182,10 @@ export class NativeSession {
         await this.gateway.call(method, {
           ...(storedId ? { session_id: storedId } : {}),
           ...(profile ? { profile } : {}),
-          source: 'webui-ng',
-          close_on_disconnect: false,
+          // Authority owns retention. Legacy sessions need the explicit disconnect policy.
+          ...(this.gateway.sessionAuthority
+            ? (method === 'session.create' ? { source: 'gui' } : {})
+            : { source: 'webui-ng', close_on_disconnect: false }),
           // The transcript is loaded by refresh() (session.history + session.activate); inlining it in
           // the attach reply duplicates that transfer and, for a large conversation, produces a frame
           // bigger than the client accepts, which surfaces as a Gateway protocol failure for a session
