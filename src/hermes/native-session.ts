@@ -283,6 +283,9 @@ export class NativeSession {
       if (reportedKey !== undefined && typeof reportedKey !== 'string')
         throw new ClientError('protocol', 'Hermes returned an invalid durable session identifier');
       this.activity.snapshot(live);
+      if (this.foreground && this.gateway.sessionAuthority && Array.isArray(live.prompts)) {
+        for (const prompt of live.prompts) this.gateway.requests?.prompt(runtimeId, prompt);
+      }
       if (this.foreground) this.gateway.requests?.hydrate(live.open_requests, runtimeId);
       this.publish({
         // Compression can rotate the durable key without replacing the live runtime.
@@ -297,7 +300,7 @@ export class NativeSession {
         agentStarting: live.status === 'starting' || (live.info !== null && typeof live.info === 'object' && !Array.isArray(live.info) && record(live.info).lazy === true),
         streaming: this.foreground ? streaming : '',
         error: undefined,
-        phase: live.status === 'waiting' || this.activity.state.inputs.some(input => ['pending', 'sending'].includes(input.status)) ? 'waiting' : live.running || this.submission ? 'running' : 'idle',
+        phase: this.hasPeerRequest() || live.status === 'waiting' || this.activity.state.inputs.some(input => ['pending', 'sending'].includes(input.status)) ? 'waiting' : live.running || this.submission ? 'running' : 'idle',
       });
       return;
     }

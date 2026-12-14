@@ -40,7 +40,7 @@ export class GatewayClient {
     if (encoded.length > 1_048_576) throw new ClientError('protocol', 'Native response is too large.');
     // Interactive values and IDs are deliberately excluded from diagnostics.
     this.socket.send(encoded);
-  });
+  }, (method, params) => this.call(method, params));
   private socket?: WebSocket;
   private resumeCheck?: Promise<void>;
   private metrics: { readyAt?: number; lastEventAt?: number; latencyMs?: number; closeCode?: number } = {};
@@ -68,6 +68,13 @@ export class GatewayClient {
   private resolveConnect?: (value: Record<string, unknown>) => void;
   private rejectConnect?: (error: ClientError) => void;
   private readyPayload: Record<string, unknown> = {};
+  private readonly executions = new Map<string, number>();
+  private observeExecution(id: unknown, data: unknown): void {
+    if (!this.sessionAuthority || typeof id !== 'string' || !data || typeof data !== 'object') return;
+    const turn = (data as Record<string, unknown>).execution_generation;
+    if (typeof turn === 'number' && Number.isSafeInteger(turn) && turn > (this.executions.get(id) ?? 0))
+      this.executions.set(id, turn);
+  }
   get sessionAuthority(): boolean {
     return this.state.phase === 'ready' && this.readyPayload.session_authority === true;
   }
@@ -75,6 +82,16 @@ export class GatewayClient {
   private events = new Set<(event: GatewayEvent) => void>();
   /** Delivers each (session, seq) once and orders replayed-after-reconnect events (event-replay.ts). */
   private readonly sequencer = new EventSequencer(event => {
+    if (event.type === 'session.info') this.observeExecution(event.session_id, event.payload);
+    if (this.sessionAuthority && event.session_id && /^(approval|clarify)\.(request|settled)$/.test(event.type)) {
+      const payload = record(event.payload), method = event.type.split('.')[0]!;
+      if (event.type.endsWith('.request')) {
+        this.requests.prompt(event.session_id, { ...payload, kind: method,
+          execution_generation: payload.execution_generation ?? (event as { execution_generation?: number }).execution_generation });
+      } else this.requests.cancel({ type: 'request.cancel', session_id: event.session_id,
+        payload: { method, id: payload.prompt_id } });
+      event = { ...event, type: 'session.info', payload: {} };
+    }
     this.requests.cancel(event);
     for (const listener of this.events) this.notify(() => listener(event));
   });
@@ -99,7 +116,7 @@ export class GatewayClient {
     return this.sequencer.replay(sessionId, async (sid, lastSeen) => {
       try {
         const page = record(await this.call('session.events.since', { session_id: sid, last_seen: lastSeen }));
-        return { events: Array.isArray(page.events) ? page.events : [], truncated: page.truncated === true,
+        return { events: Array.isArray(page.events) ? page.events : [], truncated: page.truncated === true || page.snapshot_required === true,
           epoch: typeof page.epoch === 'string' ? page.epoch : undefined };
       } catch (error) {
         // A Hermes without the replay ring: nothing to recover, and that is not a gap we can report.
@@ -222,8 +239,15 @@ export class GatewayClient {
               this.options.diagnostics?.add({ event: frame.error ? 'rpc.failed' : 'rpc.reply',
                 method: pending.method, generation, durationMs, rpcCode: frame.error?.code });
               if (frame.error) pending.reject(new ClientError('rpc', `Hermes RPC rejected (${frame.error.code})`, frame.error.code));
-              else pending.resolve(frame.result);
+              else {
+                if (this.sessionAuthority && ['session.resume', 'session.create', 'session.activate'].includes(pending.method)) {
+                  const snapshot = frame.result && typeof frame.result === 'object' ? record(frame.result) : {};
+                  this.observeExecution(snapshot.session_id, snapshot);
+                }
+                pending.resolve(frame.result);
+              }
             } else if (frame.event.type === 'gateway.ready' && this.state.phase !== 'ready') {
+              this.executions.clear();
               this.readyPayload = record(frame.event.payload);
               this.sequencer.setEpoch(this.readyPayload.replay_epoch);
               this.metrics.readyAt = Date.now();
@@ -333,6 +357,16 @@ export class GatewayClient {
     if (this.state.phase !== 'ready' || socket?.readyState !== 1)
       return Promise.reject(new ClientError('disconnected', 'Gateway is not ready'));
     if (this.pending.size >= 128) return Promise.reject(new ClientError('protocol', 'Too many pending Gateway requests'));
+    if (this.sessionAuthority) {
+      if (method === 'session.activate') method = 'session.resume';
+      if (method === 'prompt.submit' && !params.submission_id && !params.input_id)
+        params = { ...params, submission_id: crypto.randomUUID() };
+      if (method === 'session.interrupt' || method === 'session.steer') {
+        const turn = typeof params.session_id === 'string' && this.executions.get(params.session_id);
+        if (!turn) return Promise.reject(new ClientError('protocol', 'No confirmed execution for this conversation'));
+        params = { ...params, execution_generation: turn };
+      }
+    }
     const id = `ng-${this.generation}-${++this.sequence}`;
     const frame = JSON.stringify({ jsonrpc: '2.0', id, method, params });
     if (frame.length > 1_048_576) return Promise.reject(new ClientError('protocol', 'Gateway request is too large'));

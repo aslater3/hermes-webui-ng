@@ -1,5 +1,7 @@
 # Implementation Status
 
+Hermes v1.0.4 (3158e0779add50282a6fa69e16e4eb2a26a9a623): isolated loopback gateway + serve, trusted-local NG and deterministic model. Observed chat, stream, history, reconnect, stop, clarification, denied approval and delegated child roster. Chromium send/reload at 1280 and 390 CSS px. Not a sign-in, external-provider, multi-profile or CI run.
+
 ## Current state — release readiness (20 October 2026)
 
 **Certified upstream:** `NousResearch/hermes-agent@c5a3c0f8767a72203363d249add14142dbcf3cc7`. Newer Hermes is not certified until the pinned vanilla-Hermes workflow passes on it.

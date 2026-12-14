@@ -4,7 +4,7 @@ import { commandResult, readOnlyCommandResult, type CommandResult } from './comm
 
 export interface CommandInvocation { name: string; argument: string; category: string }
 export interface CommandOwner { runtimeId: string; profile: string }
-export interface CommandRpc { call(method: string, params?: Record<string, unknown>, timeoutMs?: number): Promise<unknown> }
+export interface CommandRpc { readonly sessionAuthority?: boolean; call(method: string, params?: Record<string, unknown>, timeoutMs?: number): Promise<unknown> }
 
 const liveDispatch = new Set(['/retry', '/queue', '/steer', '/plan', '/goal', '/loop', '/moa', '/undo', '/learn', '/init', '/compress', '/snapshot']);
 

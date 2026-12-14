@@ -1,5 +1,9 @@
 # Implementation ADRs
 
+## Negotiate gateway session ownership per connection
+
+Use gateway.ready.session_authority, not the shared WebSocket protocol name. On the authority use GUI creation, bounded resume, unique submission IDs, generation-bound controls and prompt replies. Keep attached session.history (gateway/session_tui_ops.py) for its lineage and display projection. Avoid session.activate: the dashboard relay rewrites it to an unbounded resume and switches prompt translation. Restore retained prompts separately from ordinary peer requests. Authority Stop applies only to its conversation, never to global processes.
+
 Read alongside `14-architecture-decisions.md`; these do not replace the original invariants.
 
 ## ADR-013 — Supported ticket subprotocol admission

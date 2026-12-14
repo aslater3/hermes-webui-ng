@@ -82,6 +82,11 @@ export function nativeCommandRoute(command: CommandInvocation): NativeCommandRou
       return { profileSafe: false, run: async (rpc, owner, current, issued) => {
         current(); issued();
         const stopped = record(await rpc.call('session.interrupt', { session_id: owner.runtimeId })); current();
+        if (rpc.sessionAuthority) {
+          if (record(stopped.ref).session_id !== owner.runtimeId || !Number.isSafeInteger(stopped.execution_generation))
+            invalid('Hermes did not confirm the selected session interrupt.');
+          return output('Interrupt requested for this conversation. Background processes were not touched.');
+        }
         // Hermes has shipped three explicit interrupt acknowledgement shapes across supported clients:
         // status enum, interrupted boolean, and the older {ok:true} acknowledgement. Accept only those
         // positive/known forms; never infer success from a missing field or ok:false.

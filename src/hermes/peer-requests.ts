@@ -70,7 +70,23 @@ export class PeerRequests {
   private listeners = new Set<() => void>();
   private outcomes = new Set<(outcome: PeerOutcome) => void>();
   private visible = true;
-  constructor(private readonly send: (frame: Record<string, unknown>) => void) {}
+  private readonly prompts = new WeakMap<PeerRequest, number>();
+  private channel = 0;
+  constructor(private readonly send: (frame: Record<string, unknown>) => void,
+    private readonly answerPrompt?: (method: string, params: Record<string, unknown>) => Promise<unknown>) {}
+  /** Canonical prompts are generation-bound RPCs, not response frames. */
+  prompt(sessionId: string, raw: unknown): void {
+    if (!this.visible || !this.answerPrompt || !raw || typeof raw !== 'object') return;
+    const p = record(raw), { kind, prompt_id: id, execution_generation: turn } = p;
+    if ((kind !== 'approval' && kind !== 'clarify') || typeof id !== 'string' || !id ||
+        typeof turn !== 'number' || !Number.isSafeInteger(turn) || turn < 1 || this.settled.has(id) ||
+        this.rows.length >= 64 || this.rows.some(r => r.id === id)) return;
+    const params = kind === 'approval' ? { ...p, session_id: sessionId } : { session_id: sessionId,
+      questions: [{ qid: id, question: p.question, choices: p.choices, multi_select: p.multi_select }] };
+    const row = projection({ id, method: kind, params });
+    this.prompts.set(row, turn);
+    this.publish([...this.rows, row]);
+  }
   getSnapshot = () => this.rows;
   subscribe = (listener: () => void): (() => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   onOutcome = (listener: (outcome: PeerOutcome) => void): (() => void) => { this.outcomes.add(listener); return () => { this.outcomes.delete(listener); }; };
@@ -80,7 +96,7 @@ export class PeerRequests {
     this.settled.add(id); if (this.settled.size > 2048) this.settled.delete(this.settled.values().next().value!);
     this.publish(this.rows.filter(row => row.id !== id));
   }
-  clear(): void { this.settled.clear(); this.publish([]); }
+  clear(): void { this.channel++; this.settled.clear(); this.publish([]); }
   setVisible(visible: boolean): void { this.visible = visible; if (!visible) this.publish([]); }
   private error(id: string | number, code: number): void {
     this.send({ jsonrpc: '2.0', id, error: { code, message: code === -32601 ? 'This client does not implement the requested surface.' : 'Invalid native interactive request.' } });
@@ -141,6 +157,23 @@ export class PeerRequests {
       throw new ClientError('protocol', 'The combined answer is too large. Shorten it before sending.');
     // Retire BEFORE send. Socket failure leaves the outcome unknown; never permit a duplicate click.
     this.settle(request.id);
+    const turn = this.prompts.get(request);
+    if (turn !== undefined && this.answerPrompt) {
+      const channel = this.channel;
+      const fields = request.kind === 'approval' ? { choice: result.choice } :
+        { answer: (result.answers as Record<string, string> | undefined)?.[request.id] ?? '' };
+      void this.answerPrompt(`${request.method}.respond`, { session_id: request.sessionId,
+        execution_generation: turn, prompt_id: request.id, ...fields }).then(raw => {
+        if (channel !== this.channel) return;
+        const reply = record(raw);
+        if (reply.prompt_id !== request.id || reply.status !== 'resolved') throw new Error('Unconfirmed response');
+        this.emitOutcome({ request, status: 'answered', label: request.kind === 'approval'
+          ? approvalLabels[String(result.choice)] ?? 'Answered' : cancel ? 'Declined' : 'Answered' });
+      }).catch(() => {
+        if (channel === this.channel) this.emitOutcome({ request, status: 'expired', label: 'Response not confirmed. Reconnect to check.' });
+      });
+      return;
+    }
     this.send({ jsonrpc: '2.0', id: request.id, result });
     this.emitOutcome({ request, status: 'answered', label: request.kind === 'approval' ? approvalLabels[String(result.choice)] ?? 'Answered' :
       cancel ? 'Declined' : request.kind === 'clarify' ? 'Answered' : 'Sent to Hermes' });

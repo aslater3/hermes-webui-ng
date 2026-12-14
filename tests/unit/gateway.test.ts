@@ -37,6 +37,27 @@ class FakeSocket extends EventTarget {
   }
 }
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+test('authority controls follow the latest session generation and never cross sessions', async t => {
+  const { client, sockets } = harness();
+  t.after(() => client.close());
+  const connected = client.connect(); await tick(); const socket = sockets[0]!; socket.open();
+  const event = (type: string, payload: object) => socket.frame({ jsonrpc: '2.0', method: 'event', params: { type, session_id: 's', payload } });
+  event('gateway.ready', { session_authority: true }); await connected;
+  event('session.info', { execution_generation: 5 }); event('session.info', { execution_generation: 4 });
+  await assert.rejects(client.call('session.interrupt', { session_id: 'other' }), /confirmed execution/);
+  const stop = client.call('session.interrupt', { session_id: 's' });
+  assert.deepEqual(socket.sent.at(-1)?.params, { session_id: 's', execution_generation: 5 });
+  socket.frame({ jsonrpc: '2.0', id: socket.sent.at(-1)?.id, result: {} }); await stop;
+  event('approval.request', { prompt_id: 'q1', execution_generation: 5, choices: ['once', 'deny'], command: 'test' });
+  const request = client.requests.getSnapshot()[0]!;
+  assert.throws(() => client.requests.respond(request, { choice: 'always' }));
+  client.requests.respond(request, { choice: 'deny' });
+  assert.equal(socket.sent.at(-1)?.method, 'approval.respond');
+  assert.deepEqual(socket.sent.at(-1)?.params, { session_id: 's', prompt_id: 'q1', execution_generation: 5, choice: 'deny' });
+  socket.frame({ jsonrpc: '2.0', id: socket.sent.at(-1)?.id, result: { prompt_id: 'q1', status: 'resolved' } });
+  assert.throws(() => client.requests.respond(request, { choice: 'once' }));
+});
+
 function harness(maxRetries = 0) {
   const sockets: FakeSocket[] = [];
   let tickets = 0;
