@@ -6,6 +6,28 @@ import { recoveredAlias } from '../../src/hermes/native-commands.js';
 import { CommandTasks } from '../../src/hermes/command-tasks.js';
 
 const owner = { runtimeId: 'live-a', profile: 'work' };
+
+for (const [name, method, expected] of [
+  ['/agents', 'agents.list', { profile: 'work' }],
+  ['/config', 'config.show', { profile: 'work' }],
+  ['/tools', 'tools.show', { session_id: 'live-a' }],
+  ['/toolsets', 'toolsets.list', { session_id: 'live-a' }],
+  ['/plugins', 'plugins.list', {}],
+  ['/insights', 'insights.get', { profile: 'work', days: 7 }],
+  ['/reload-mcp', 'reload.mcp', { session_id: 'live-a', confirm: true }],
+] as const) {
+  test(`${name} sends only the declared RPC fields`, async () => {
+    const stop = new Error('captured');
+    await assert.rejects(route(name, name === '/insights' ? '7' : '')!.run({
+      call: async (actual, params) => {
+        assert.equal(actual, method);
+        assert.deepEqual(params, expected);
+        throw stop;
+      },
+    }, owner, () => {}, () => {}), error => error === stop);
+  });
+}
+
 const route = (name: string, argument = '', category = 'Session') => nativeCommandRoute({ name, argument, category });
 async function run(name: string, argument: string, results: Record<string, unknown>) {
   const calls: { method: string; params: Record<string, unknown>; timeout?: number }[] = [];

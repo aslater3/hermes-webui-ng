@@ -38,7 +38,11 @@ function rpcRoute(method: string, params: Record<string, unknown>, decode: (raw:
   profileSafe = true, timeout = 120_000): NativeCommandRoute {
   return { profileSafe, run: async (rpc, owner, current, issued) => {
     current(); issued();
-    const raw = await rpc.call(method, { session_id: owner.runtimeId, profile: owner.profile, ...params }, timeout);
+    // Hermes rejects extra keys, including otherwise valid owner fields.
+    const scope: Record<string, unknown> = { session_id: owner.runtimeId, profile: owner.profile };
+    if (['agents.list', 'config.show', 'insights.get', 'plugins.list'].includes(method)) delete scope.session_id;
+    if (['tools.show', 'toolsets.list', 'reload.mcp', 'plugins.list'].includes(method)) delete scope.profile;
+    const raw = await rpc.call(method, { ...scope, ...params }, timeout);
     current(); return decode(raw);
   } };
 }
